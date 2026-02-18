@@ -3,6 +3,9 @@
 O2Ring BLE Bridge Script
 Communicates with the Java application via JSON lines on stdin/stdout.
 Uses BLEAK for Bluetooth Low Energy communication on Windows.
+
+Protocol based on: https://github.com/ecostech/viatom-ble
+Byte offsets verified from Viatom protocol reverse engineering.
 """
 
 import asyncio
@@ -27,6 +30,19 @@ SERVICE_UUID    = "14839ac4-7d7e-415c-9a42-167340cf2339"
 WRITE_CHAR_UUID = "8b00ace7-eb0b-49b0-bbe9-9aee0a26e1a3"
 NOTIFY_CHAR_UUID = "0734594a-a8e7-4b1a-a6b1-cd5243059a57"
 
+# Viatom protocol: command to request real-time data streaming
+# This must be sent AFTER subscribing to notifications
+REALTIME_DATA_CMD = bytearray([0xAA, 0x17, 0xE8, 0x00, 0x00, 0x00, 0x00, 0x1B])
+
+# Viatom packet data offsets (20-byte notification packets)
+# Based on ecostech/viatom-ble reverse engineering
+BYTE_SPO2     = 7   # SpO2 percentage (70-100)
+BYTE_HR       = 8   # Heart rate in bpm (30-250)
+BYTE_BATTERY  = 14  # Battery percentage
+BYTE_MOTION   = 16  # Motion/movement index
+BYTE_PI       = 17  # Perfusion Index
+BYTE_WEARING  = 18  # Wear status (0 = not worn)
+
 
 class O2RingBridge:
     """Main bridge class handling BLE operations and stdio communication."""
@@ -36,6 +52,7 @@ class O2RingBridge:
         self.running: bool = True
         self.connected_address: Optional[str] = None
         self.connected_name: Optional[str] = None
+        self.packet_count: int = 0
 
     def send_event(self, event: dict):
         """Send a JSON event to stdout (to Java)."""
@@ -83,6 +100,7 @@ class O2RingBridge:
             self.client = BleakClient(address, disconnected_callback=self._on_disconnect)
             await self.client.connect()
             self.connected_address = address
+            self.packet_count = 0
 
             # Try to get device name from services
             name = "O2Ring"
@@ -92,8 +110,30 @@ class O2RingBridge:
                     break
             self.connected_name = name
 
-            # Subscribe to notifications
+            # List all services and characteristics for debugging
+            sys.stderr.write(f"Connected to {address}. Discovering services...\n")
+            for service in self.client.services:
+                sys.stderr.write(f"  Service: {service.uuid}\n")
+                for char in service.characteristics:
+                    props = ', '.join(char.properties)
+                    sys.stderr.write(f"    Char: {char.uuid} [{props}]\n")
+            sys.stderr.flush()
+
+            # Step 1: Subscribe to notifications on the notify characteristic
+            sys.stderr.write(f"Step 1: Subscribing to notify characteristic: {NOTIFY_CHAR_UUID}\n")
+            sys.stderr.flush()
             await self.client.start_notify(NOTIFY_CHAR_UUID, self._handle_notification)
+            sys.stderr.write(f"Notification subscription active.\n")
+            sys.stderr.flush()
+
+            # Step 2: Send the real-time data request command
+            # This is the KEY step that was missing! The O2Ring does NOT
+            # send data automatically - you must request it.
+            sys.stderr.write(f"Step 2: Sending real-time data request command: {REALTIME_DATA_CMD.hex()}\n")
+            sys.stderr.flush()
+            await self.client.write_gatt_char(WRITE_CHAR_UUID, REALTIME_DATA_CMD, response=False)
+            sys.stderr.write(f"Real-time data command sent. Data should start flowing...\n")
+            sys.stderr.flush()
 
             self.send_event({
                 "event": "connected",
@@ -128,41 +168,69 @@ class O2RingBridge:
         self.send_event({"event": "disconnected", "reason": "device_disconnected"})
 
     def _handle_notification(self, sender, data: bytearray):
-        """Parse O2Ring BLE notification data packet."""
-        # Detailed raw logging: hex + decimal for each byte
+        """Parse O2Ring BLE notification data packet.
+
+        Viatom protocol (20-byte packets):
+          Byte  7: SpO2 (%)
+          Byte  8: Heart Rate (bpm)
+          Byte 14: Battery (%)
+          Byte 16: Motion index
+          Byte 17: Perfusion Index
+          Byte 18: Wearing status (0 = not worn)
+        """
+        self.packet_count += 1
         hex_str = ' '.join(f'{b:02x}' for b in data)
-        dec_str = ', '.join(str(b) for b in data)
-        sys.stderr.write(f"RAW [{len(data)}] HEX: {hex_str}\n")
-        sys.stderr.write(f"RAW [{len(data)}] DEC: [{dec_str}]\n")
+
+        # Compact logging: show hex dump and key bytes
+        sys.stderr.write(f"PKT#{self.packet_count} [{len(data)}B] {hex_str}\n")
+
+        # Log key byte positions for first few packets or every 10th
+        if self.packet_count <= 5 or self.packet_count % 10 == 0:
+            for i, b in enumerate(data):
+                marker = ""
+                if i == BYTE_SPO2:    marker = " <-- SpO2"
+                elif i == BYTE_HR:    marker = " <-- HR"
+                elif i == BYTE_BATTERY: marker = " <-- Battery"
+                elif i == BYTE_MOTION:  marker = " <-- Motion"
+                elif i == BYTE_PI:      marker = " <-- PI"
+                elif i == BYTE_WEARING: marker = " <-- Wearing"
+                sys.stderr.write(f"  [{i:2d}] = {b:3d} (0x{b:02x}){marker}\n")
         sys.stderr.flush()
 
-        if len(data) < 4:
-            sys.stderr.write(f"SKIP: packet too short ({len(data)} bytes)\n")
+        if len(data) < 9:
+            sys.stderr.write(f"SHORT PACKET ({len(data)} bytes, need >= 9)\n")
             sys.stderr.flush()
+            self.send_event({
+                "event": "data",
+                "spo2": 0,
+                "heart_rate": 0,
+                "motion": 0,
+                "finger_off": True,
+                "timestamp": int(time.time() * 1000),
+                "raw_hex": hex_str,
+                "packet_num": self.packet_count
+            })
             return
 
-        # O2Ring real-time data packet parsing
-        # The exact format depends on firmware version.
-        # Common format based on reverse engineering:
-        # Byte 0: packet type/flags
-        # Byte 1: SpO2 value
-        # Byte 2: Pulse rate
-        # Byte 3: Motion/movement index
-        spo2 = data[1] if len(data) > 1 else 0
-        heart_rate = data[2] if len(data) > 2 else 0
-        motion = data[3] if len(data) > 3 else 0
+        # Extract values from correct byte positions
+        spo2 = data[BYTE_SPO2]
+        heart_rate = data[BYTE_HR]
+        battery = data[BYTE_BATTERY] if len(data) > BYTE_BATTERY else -1
+        motion = data[BYTE_MOTION] if len(data) > BYTE_MOTION else 0
+        pi = data[BYTE_PI] if len(data) > BYTE_PI else 0
+        wearing = data[BYTE_WEARING] if len(data) > BYTE_WEARING else 1
 
-        # Detect finger off: typically both spo2 and HR are 0 or 255
-        finger_off = (spo2 == 0 or spo2 > 100 or heart_rate == 0)
+        # Detect "not worn" or calibrating
+        # wearing == 0 means device is not on finger
+        # spo2 == 0 and hr == 0 means calibrating/no signal
+        finger_off = (wearing == 0) or (spo2 == 0 and heart_rate == 0)
 
-        sys.stderr.write(f"PARSED: spo2={spo2} hr={heart_rate} motion={motion} finger_off={finger_off}\n")
+        sys.stderr.write(
+            f"  -> SpO2={spo2}% HR={heart_rate}bpm "
+            f"Motion={motion} Battery={battery}% PI={pi} "
+            f"Wearing={wearing} FingerOff={finger_off}\n"
+        )
         sys.stderr.flush()
-
-        # Clamp to valid ranges
-        if spo2 > 100:
-            spo2 = 0
-        if heart_rate > 250:
-            heart_rate = 0
 
         self.send_event({
             "event": "data",
@@ -170,7 +238,12 @@ class O2RingBridge:
             "heart_rate": heart_rate,
             "motion": motion,
             "finger_off": finger_off,
-            "timestamp": int(time.time() * 1000)
+            "timestamp": int(time.time() * 1000),
+            "battery": battery,
+            "pi": pi,
+            "wearing": wearing,
+            "raw_hex": hex_str,
+            "packet_num": self.packet_count
         })
 
     async def read_stored_session(self, session_index: int):
@@ -193,7 +266,7 @@ class O2RingBridge:
             # The exact command bytes depend on the Viatom protocol
             # This needs to be validated with actual device
             cmd = bytearray([0xA5, 0x00, session_index, 0x00, 0x00, 0x00, 0x00, 0x5A])
-            await self.client.write_gatt_char(WRITE_CHAR_UUID, cmd)
+            await self.client.write_gatt_char(WRITE_CHAR_UUID, cmd, response=False)
 
             # For now, send an empty session to indicate the feature needs protocol work
             self.send_event({

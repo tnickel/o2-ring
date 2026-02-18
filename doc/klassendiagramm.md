@@ -252,25 +252,26 @@
   - Service: `14839ac4-7d7e-415c-9a42-167340cf2339`
   - Write:   `8b00ace7-eb0b-49b0-bbe9-9aee0a26e1a3`
   - Notify:  `0734594a-a8e7-4b1a-a6b1-cd5243059a57`
+- **Startbefehl**: `0xAA 0x17 0xE8 0x00 0x00 0x00 0x00 0x1B` — wird nach connect an Write-Characteristic gesendet, damit der Ring mit dem Datenstream beginnt
 - **Methoden**:
   - `scan(timeout)` - Sucht nach O2Ring/Viatom Geraeten
-  - `connect(address)` - Verbindet und abonniert Notify-Characteristic
+  - `connect(address)` - Verbindet, abonniert Notify-Characteristic, sendet Startbefehl
   - `disconnect()` - Trennt Verbindung
   - `_handle_notification(sender, data)` - Parst 20-Byte BLE-Pakete
   - `read_stored_session(index)` - Liest gespeicherte Session (Protokoll WIP)
   - `process_command(json)` - Verarbeitet Befehl von Java
   - `run()` - Hauptschleife mit stdin-Reader-Thread
 
-### Datenpaket-Format (aktueller Stand)
+### Datenpaket-Format (verifiziert mit echtem Geraet)
 ```
-Byte 0: Pakettyp/Flags
-Byte 1: SpO2 (70-100)
-Byte 2: Herzfrequenz (30-250)
-Byte 3: Bewegung (0-255)
-Bytes 4-19: weitere Daten (noch nicht vollstaendig entschluesselt)
+Byte  7: SpO2 in Prozent (70-100, 255 = kein Finger)
+Byte  8: Herzfrequenz in bpm (30-250, 255 = kein Finger)
+Byte 14: Batterie in Prozent
+Byte 16: Bewegungsindex
+Byte 17: Perfusion Index
+Byte 18: Tragestatus (0 = nicht getragen, >0 = getragen)
 ```
-**Hinweis**: Die Byte-Offsets muessen mit echten Geraetedaten validiert werden.
-Die Debug-Konsole zeigt Raw-Hex-Daten zur Analyse.
+Protokoll basiert auf dem Reverse-Engineering von [ecostech/viatom-ble](https://github.com/ecostech/viatom-ble) und wurde mit einem echten O2Ring erfolgreich getestet.
 
 ---
 
@@ -295,8 +296,36 @@ Die Debug-Konsole zeigt Raw-Hex-Daten zur Analyse.
 5. BleBridge.readerLoop() liest JSON, dispatcht Events
 6. MainWindow.onBleEvent() -> Platform.runLater() -> handleBleEvent()
 7. Bei 1 Geraet: auto-connect / Bei mehreren: DeviceSelectionDialog
-8. Nach connect: O2Ring sendet BLE Notifications alle ~4s
-9. Python parst Bytes, sendet data Events
-10. LiveTab.addReading() aktualisiert Zahlen + Charts
-11. DebugTab loggt alles mit (CMD, EVT, PY, DATA, ERR)
+8. Python verbindet, abonniert Notify-Characteristic
+9. Python sendet Startbefehl (0xAA 0x17 0xE8 ...) auf Write-Characteristic
+10. O2Ring beginnt Echtzeit-Datenstream (20-Byte-Pakete, alle 1-4s)
+11. Python parst Bytes (SpO2=Byte7, HR=Byte8, ...), sendet data Events
+12. LiveTab.addReading() aktualisiert Zahlen + Charts
+13. DebugTab loggt alles mit (CMD, EVT, PY, DATA, ERR, Paketzaehler)
 ```
+
+---
+
+## Screenshots der Anwendung
+
+### Live-Tab
+![Live-Tab](images/screenshot-live-tab.png)
+
+*Echtzeit-Anzeige von SpO2, Herzfrequenz und Bewegung mit farbcodierten Charts.*
+
+### Debug-Tab
+![Debug-Tab](images/screenshot-debug-tab.png)
+
+*Debug-Konsole zeigt die gesamte BLE-Kommunikation: Befehle, Events, Raw-Hex-Daten.*
+
+---
+
+## Bilder aktualisieren
+
+Screenshots koennen mit folgenden Schritten aktualisiert werden:
+1. App starten: `mvn javafx:run`
+2. Screenshots mit Windows Snipping Tool (Win+Shift+S) erstellen
+3. Bilder speichern als PNG in `doc/images/`:
+   - `screenshot-live-tab.png` - Live-Tab mit aktiver Messung
+   - `screenshot-debug-tab.png` - Debug-Tab mit BLE-Daten
+   - `o2ring-device.jpg` - Foto des O2Ring-Geraets

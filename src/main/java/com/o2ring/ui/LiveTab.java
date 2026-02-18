@@ -102,13 +102,27 @@ public class LiveTab extends Tab {
     }
 
     public void addReading(OximetryReading reading) {
-        if (reading.isValid()) {
+        // Always update big numbers - show whatever the device sends
+        // so the user can see data flowing even if values are unexpected
+        if (reading.spo2() > 0 && reading.spo2() <= 100) {
             spo2Value.setText(String.valueOf(reading.spo2()));
             applySpo2Style(reading.spo2());
+        } else if (reading.spo2() > 0) {
+            // Out-of-range: show with question mark in grey
+            spo2Value.setText(reading.spo2() + "?");
+            spo2Value.setStyle("-fx-text-fill: #6c7086;");
+        }
 
+        if (reading.heartRate() > 0 && reading.heartRate() <= 250) {
             heartRateValue.setText(String.valueOf(reading.heartRate()));
             applyHrStyle(reading.heartRate());
+        } else if (reading.heartRate() > 0) {
+            heartRateValue.setText(reading.heartRate() + "?");
+            heartRateValue.setStyle("-fx-text-fill: #6c7086;");
+        }
 
+        // Charts only for plausible data
+        if (reading.isValid()) {
             spo2Chart.addDataPoint(reading.timestamp(), reading.spo2());
             heartRateChart.addDataPoint(reading.timestamp(), reading.heartRate());
         }
