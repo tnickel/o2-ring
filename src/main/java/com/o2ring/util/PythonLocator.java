@@ -27,10 +27,10 @@ public final class PythonLocator {
                 String[] full = new String[cmd.length + 2];
                 System.arraycopy(cmd, 0, full, 0, cmd.length);
                 full[cmd.length] = "-c";
-                full[cmd.length + 1] = "import bleak; print(bleak.__version__)";
+                full[cmd.length + 1] = "import bleak; print('ok')";
                 cmd = full;
             } else {
-                cmd = new String[]{pythonPath, "-c", "import bleak; print(bleak.__version__)"};
+                cmd = new String[]{pythonPath, "-c", "import bleak; print('ok')"};
             }
             Process p = new ProcessBuilder(cmd)
                 .redirectErrorStream(true)
