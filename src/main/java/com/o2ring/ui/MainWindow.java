@@ -24,6 +24,7 @@ public class MainWindow implements BleEventListener {
     private final ConnectionToolbar connectionToolbar;
     private final LiveTab liveTab;
     private final HistoryTab historyTab;
+    private final DebugTab debugTab;
     private final StatusBar statusBar;
 
     private final List<DeviceInfo> foundDevices = new ArrayList<>();
@@ -35,6 +36,7 @@ public class MainWindow implements BleEventListener {
         this.connectionToolbar = new ConnectionToolbar();
         this.liveTab = new LiveTab();
         this.historyTab = new HistoryTab();
+        this.debugTab = new DebugTab();
         this.statusBar = new StatusBar();
 
         setupActions();
@@ -92,18 +94,35 @@ public class MainWindow implements BleEventListener {
 
     private void handleBleEvent(BleEvent event) {
         switch (event) {
-            case BleEvent.Ready ready ->
-                statusBar.setMessage("BLE-Bridge bereit.");
+            // Debug events - only log, no UI action
+            case BleEvent.CommandSent cmd ->
+                debugTab.logCommand(cmd.json());
 
-            case BleEvent.ScanStarted scanStarted ->
+            case BleEvent.RawReceived raw ->
+                debugTab.logEvent(raw.json());
+
+            case BleEvent.PythonLog pyLog ->
+                debugTab.logPython(pyLog.message());
+
+            // Regular events
+            case BleEvent.Ready ready -> {
+                debugTab.logInfo("BLE-Bridge bereit");
+                statusBar.setMessage("BLE-Bridge bereit.");
+            }
+
+            case BleEvent.ScanStarted scanStarted -> {
+                debugTab.logInfo("Scan gestartet");
                 statusBar.setMessage("Suche nach O2Ring-Geraeten...");
+            }
 
             case BleEvent.DeviceFound df -> {
                 foundDevices.add(df.device());
+                debugTab.logInfo("Geraet: " + df.device().name() + " @ " + df.device().address() + " RSSI=" + df.device().rssi());
                 statusBar.setMessage("Geraet gefunden: " + df.device().name());
             }
 
             case BleEvent.ScanComplete sc -> {
+                debugTab.logInfo("Scan fertig, " + sc.deviceCount() + " Geraete gefunden");
                 if (foundDevices.isEmpty()) {
                     setState(ConnectionState.DISCONNECTED);
                     statusBar.setMessage("Keine O2Ring-Geraete gefunden.");
@@ -127,30 +146,38 @@ public class MainWindow implements BleEventListener {
             }
 
             case BleEvent.Connecting connecting -> {
+                debugTab.logInfo("Verbinde mit " + connecting.address());
                 setState(ConnectionState.CONNECTING);
                 statusBar.setMessage("Verbinde mit " + connecting.address() + "...");
             }
 
             case BleEvent.Connected connected -> {
+                debugTab.logInfo("Verbunden mit " + connected.name() + " @ " + connected.address());
                 setState(ConnectionState.CONNECTED);
                 connectionToolbar.setDeviceName(connected.name());
                 statusBar.setMessage("Verbunden mit " + connected.name());
             }
 
-            case BleEvent.Data data ->
-                liveTab.addReading(data.reading());
+            case BleEvent.Data data -> {
+                var r = data.reading();
+                debugTab.logData(r.spo2(), r.heartRate(), r.motion(), r.fingerOff(), r.isValid());
+                liveTab.addReading(r);
+            }
 
             case BleEvent.StoredSession storedSession -> {
+                debugTab.logInfo("Session " + storedSession.session().sessionIndex() + " geladen, " + storedSession.session().readings().size() + " Messwerte");
                 historyTab.setSessionData(storedSession.session());
                 statusBar.setMessage("Session " + (storedSession.session().sessionIndex() + 1) + " geladen.");
             }
 
             case BleEvent.Disconnected disconnected -> {
+                debugTab.logInfo("Getrennt: " + disconnected.reason());
                 setState(ConnectionState.DISCONNECTED);
                 statusBar.setMessage("Verbindung getrennt: " + disconnected.reason());
             }
 
             case BleEvent.Error error -> {
+                debugTab.logError(error.code() + ": " + error.message());
                 statusBar.setError(error.message());
                 if (currentState == ConnectionState.SCANNING || currentState == ConnectionState.CONNECTING) {
                     setState(ConnectionState.ERROR);
@@ -191,7 +218,7 @@ public class MainWindow implements BleEventListener {
 
     private TabPane buildTabs() {
         TabPane tabPane = new TabPane();
-        tabPane.getTabs().addAll(liveTab, historyTab);
+        tabPane.getTabs().addAll(liveTab, historyTab, debugTab);
         return tabPane;
     }
 

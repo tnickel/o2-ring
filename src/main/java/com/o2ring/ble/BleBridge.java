@@ -105,9 +105,11 @@ public class BleBridge implements AutoCloseable {
 
     private void sendCommand(BleCommand cmd) {
         if (toProcess == null) return;
+        String json = cmd.toJson();
+        dispatchEvent(new BleEvent.CommandSent(json));
         try {
             synchronized (toProcess) {
-                toProcess.write(cmd.toJson());
+                toProcess.write(json);
                 toProcess.newLine();
                 toProcess.flush();
             }
@@ -121,6 +123,7 @@ public class BleBridge implements AutoCloseable {
             String line;
             while (running && (line = fromProcess.readLine()) != null) {
                 if (line.isBlank()) continue;
+                dispatchEvent(new BleEvent.RawReceived(line));
                 BleEvent event = BleEvent.fromJson(line);
                 dispatchEvent(event);
             }
@@ -141,7 +144,7 @@ public class BleBridge implements AutoCloseable {
             BufferedReader stderr = new BufferedReader(new InputStreamReader(pythonProcess.getErrorStream()));
             String line;
             while (running && (line = stderr.readLine()) != null) {
-                System.err.println("[Python] " + line);
+                dispatchEvent(new BleEvent.PythonLog(line));
             }
         } catch (IOException ignored) {
         }

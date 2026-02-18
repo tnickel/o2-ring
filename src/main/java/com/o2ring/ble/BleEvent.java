@@ -33,6 +33,11 @@ public sealed interface BleEvent {
 
     record Error(String message, String code) implements BleEvent {}
 
+    // Debug events (not from JSON, generated internally by BleBridge)
+    record PythonLog(String message) implements BleEvent {}
+    record CommandSent(String json) implements BleEvent {}
+    record RawReceived(String json) implements BleEvent {}
+
     static BleEvent fromJson(String jsonLine) {
         try {
             JsonObject obj = JsonParser.parseString(jsonLine).getAsJsonObject();

@@ -263,3 +263,17 @@
 .scroll-bar .thumb:hover {
     -fx-background-color: #585b70;
 }
+
+/* Debug Log */
+.debug-log {
+    -fx-font-family: "Consolas", "Courier New", monospace;
+    -fx-font-size: 12px;
+    -fx-text-fill: #a6e3a1;
+    -fx-control-inner-background: #11111b;
+    -fx-highlight-fill: #45475a;
+    -fx-highlight-text-fill: #cdd6f4;
+}
+
+.debug-log .content {
+    -fx-background-color: #11111b;
+}

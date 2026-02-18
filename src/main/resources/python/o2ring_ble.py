@@ -129,11 +129,16 @@ class O2RingBridge:
 
     def _handle_notification(self, sender, data: bytearray):
         """Parse O2Ring BLE notification data packet."""
-        # Log raw data for debugging
-        sys.stderr.write(f"RAW [{len(data)}]: {data.hex()}\n")
+        # Detailed raw logging: hex + decimal for each byte
+        hex_str = ' '.join(f'{b:02x}' for b in data)
+        dec_str = ', '.join(str(b) for b in data)
+        sys.stderr.write(f"RAW [{len(data)}] HEX: {hex_str}\n")
+        sys.stderr.write(f"RAW [{len(data)}] DEC: [{dec_str}]\n")
         sys.stderr.flush()
 
         if len(data) < 4:
+            sys.stderr.write(f"SKIP: packet too short ({len(data)} bytes)\n")
+            sys.stderr.flush()
             return
 
         # O2Ring real-time data packet parsing
@@ -149,6 +154,9 @@ class O2RingBridge:
 
         # Detect finger off: typically both spo2 and HR are 0 or 255
         finger_off = (spo2 == 0 or spo2 > 100 or heart_rate == 0)
+
+        sys.stderr.write(f"PARSED: spo2={spo2} hr={heart_rate} motion={motion} finger_off={finger_off}\n")
+        sys.stderr.flush()
 
         # Clamp to valid ranges
         if spo2 > 100:
